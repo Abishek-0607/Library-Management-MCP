@@ -1,0 +1,74 @@
+version: "3.9"
+
+# ─── Shared Network ───────────────────────────────────────────────────────────
+networks:
+  book_net:
+    driver: bridge
+
+# ─── Services ─────────────────────────────────────────────────────────────────
+services:
+
+  # ── 1. Book Library REST API ────────────────────────────────────────────────
+  book_api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: book_api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      APP_NAME: "Book Library API"
+      APP_VERSION: "1.0.0"
+      DEBUG: "false"
+    networks:
+      - book_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ── 2. Book MCP Server ───────────────────────────────────────────────────────
+  book_mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    container_name: book_mcp
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+    environment:
+      # Points to the API container by its service name (Docker DNS)
+      BOOK_API_BASE_URL: "http://book_api:8000/api/v1"
+      BOOK_API_TIMEOUT: "10.0"
+      MCP_HOST: "0.0.0.0"
+      MCP_PORT: "9000"
+    depends_on:
+      book_api:
+        condition: service_healthy
+    networks:
+      - book_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket, sys; sys.exit(0) if socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect_ex(('localhost', 9000)) == 0 else sys.exit(1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # ── 3. MCP Client (demo runner — exits after completion) ────────────────────
+  book_mcp_client:
+    build:
+      context: .
+      dockerfile: Dockerfile.client
+    container_name: book_mcp_client
+    environment:
+      MCP_SERVER_URL: "http://book_mcp:9000"
+    depends_on:
+      book_mcp:
+        condition: service_healthy
+    networks:
+      - book_net
+    # One-shot container — exits after demo completes
+    restart: "no"
